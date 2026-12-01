@@ -75,7 +75,7 @@ IDLE ──secousse──▶ SPINNING ──▶ R1_STOP ──▶ R2_STOP ──
 ## Roulette — le mode alternatif
 
 Appui long : la machine à sous laisse la place à une roulette européenne vue du
-dessus, et inversement. Moteur dans `engine/Roulette.kt` + `RouletteEngine.kt`,
+dessus ; un deuxième, au blackjack (plus bas). Moteur dans `engine/Roulette.kt` + `RouletteEngine.kt`,
 rendu dans `render/RouletteRenderer.kt` — port de la préview du portail
 (`glyph-portal/src/routes/glyphslot/lib/`), mêmes constantes, les deux se
 corrigent ensemble.
@@ -112,6 +112,53 @@ Chronologie d'un lancer (s) :
   cylindre a continué de tourner derrière le numéro.
 - Haptique : tick à chaque rebond, clic appuyé à la pose.
 
+## Blackjack — le troisième jeu
+
+Un deuxième appui long après la roulette. Moteur dans `engine/Blackjack.kt`
+(règles, constantes) + `BlackjackEngine.kt` (la table), rendu dans
+`render/BlackjackRenderer.kt` — port de `cards.ts` + `blackjack.ts` de la
+préview du portail, mêmes constantes ; les deux se corrigent ensemble (rendu
+vérifié identique octet pour octet sur 41 images à la mise en place).
+
+**Un seul geste** : la secousse distribue quand la table est libre et tire une
+carte pendant le tour du joueur. Rester, c'est ne rien faire : **`DECIDE` =
+4 s** sans secousse. Pas de double, de split ni d'assurance.
+
+Règles : sabot sans fin (13 rangs équiprobables), as 1 ou 11, figures 10 ; le
+croupier regarde sous sa carte (un blackjack se règle sans tour du joueur),
+tire jusqu'à 16 et reste sur tous les 17 ; un joueur qui saute a perdu, le
+croupier ne joue pas ; un joueur à 21 s'arrête seul.
+
+| Élément | Rendu |
+|---|---|
+| Croupier / joueur | rangées 5–9 / 15–19, cartes en 3×5 par leur valeur — figures `10`, as `A` ; 10 sur cinq colonnes (`1` en fût) |
+| Écart | 2 colonnes entre cartes, 1 si la main ne tient pas (cinq cartes dont un 10 = 21 colonnes) ; au-delà, les premières sortent à gauche, un point à 0,22 le dit |
+| Carte cachée | bloc 3×5 à 0,22 ; retournement en 0,3 s : dos sur sa colonne du milieu, face sur la sienne, face entière |
+| Équateur (rangée 12) | filet à 0,05 ; tour du joueur : barre pleine qui se vide **vers le centre** en `DECIDE`, extrémités anticrénelées |
+| Verdict | main du joueur gagnante : pulse 3 Hz pendant 2 s ; perdante → 0,2, égalité → 0,45 les deux ; blackjack : anneau pulsé (d ≥ 11,3) |
+| BLACKJACK | 35 colonnes, plus large que la rangée : défile de droite à gauche à 22 col/s, au verdict, du côté du blackjack |
+| BUST | 15 colonnes : s'allume au centre (0,15 s), reste 1 s, s'éteint (0,2 s), 0,5 s après la carte qui fait sauter, du côté qui saute |
+| Repos | carte en contour 15×19 à 0,22, coins arrondis, « 21 » en 5×7 dedans |
+
+Le texte prend la place des cartes de sa rangée : elles s'éteignent (0,2 s),
+il passe, elles reviennent (0,25 s) dans leur état final. Jamais de fondu
+enchaîné entre cartes et texte.
+
+Chronologie d'une main (s) :
+
+| t | Événement |
+|---:|---|
+| 0 | secousse : l'écran précédent s'éteint (`CLEAR` 0,25 s, au prorata de sa luminosité) |
+| +0 / 0,4 / 0,8 / 1,2 | joueur, croupier, joueur, croupier face cachée (`DEAL`) |
+| +1,6 | tour du joueur : barre pleine, `DECIDE` = 4 s, relancé à chaque carte tirée |
+| arrêt | carte cachée retournée 0,5 s après, puis une carte du croupier toutes les 0,7 s |
+| dernière carte + 0,6 | verdict ; une secousse redistribue dès lors |
+| verdict + 8 | la main s'éteint (0,35 s), la carte « 21 » revient (0,35 s) |
+
+Haptique : tick par carte posée et au retournement, clic quand le temps de
+réflexion expire, motifs de gain de la machine à sous pour un gain ou un
+blackjack, clic appuyé pour une égalité, rien pour une main perdue.
+
 ## Effets
 
 - **win (×3)** : luminosité des symboles modulée
@@ -133,9 +180,10 @@ Chronologie d'un lancer (s) :
 ```
 engine/   SlotEngine.kt, Reels.kt,
           Roulette.kt, RouletteEngine.kt,
+          Blackjack.kt, BlackjackEngine.kt,
           Table.kt                  — logique pure, testable JUnit, sans SDK
 render/   MatrixRenderer.kt, Sprites.kt, Effects.kt,
-          RouletteRenderer.kt       — IntArray(625)/frame
+          RouletteRenderer.kt, BlackjackRenderer.kt — IntArray(625)/frame
 toy/      SlotToyService.kt, Shaker.kt — seul module dépendant du GlyphMatrixSDK
 MainActivity.kt                     — préview Compose 25×25 + réglages
 ```
@@ -144,9 +192,10 @@ MainActivity.kt                     — préview Compose 25×25 + réglages
 
 | Event | Action |
 |-------|--------|
-| Secousse du téléphone | Lancer le jeu affiché (ignorée tant qu'un rouleau tourne / que la bille roule) |
+| Secousse du téléphone | Lancer le jeu affiché (ignorée tant qu'un rouleau tourne / que la bille roule) ; au blackjack, distribuer, ou tirer pendant le tour du joueur (ignorée pendant la donne et le jeu du croupier) |
+| Pas de secousse pendant `DECIDE` | Blackjack : rester |
 | Short press | Système : cycle entre les toys |
-| Long press (« change ») | Passer de la machine à sous à la roulette et retour (refusé pendant un tirage : double tick) |
+| Long press (« change ») | Jeu suivant : machine à sous → roulette → blackjack → … (refusé pendant un tirage ou une main : double tick) |
 | `onUnbind` | Stop boucle + capteur + extinction matrice |
 
 La secousse : accéléromètre (réveillant si l'appareil en a un, aucun sur le

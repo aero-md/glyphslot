@@ -7,20 +7,24 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import com.nothing.ketchum.GlyphMatrixManager
+import dev.aero.glyphslot.engine.Blackjack
+import dev.aero.glyphslot.engine.BlackjackEngine
 import dev.aero.glyphslot.engine.Game
 import dev.aero.glyphslot.engine.Reels
 import dev.aero.glyphslot.engine.RouletteEngine
 import dev.aero.glyphslot.engine.SlotEngine
 import dev.aero.glyphslot.engine.Table
+import dev.aero.glyphslot.render.BlackjackRenderer
 import dev.aero.glyphslot.render.MatrixRenderer
 import dev.aero.glyphslot.render.RouletteRenderer
 
 /**
- * Glyph Toy « machine à sous », et sa roulette — seul module dépendant du
- * GlyphMatrixSDK. Boucle de rendu Handler ~30 fps.
+ * Glyph Toy « machine à sous », sa roulette et son blackjack — seul module
+ * dépendant du GlyphMatrixSDK. Boucle de rendu Handler ~30 fps.
  *
- * - **secousse** du téléphone → lance le jeu à l'écran ;
- * - **appui long** sur le Glyph Button (event « change ») → change de jeu.
+ * - **secousse** du téléphone → lance le jeu à l'écran ; au blackjack,
+ *   distribue, puis tire une carte pendant le tour du joueur ;
+ * - **appui long** sur le Glyph Button (event « change ») → jeu suivant.
  *
  * Le jeu choisi est retenu d'une session à l'autre : on retrouve la roulette si
  * on l'avait laissée là.
@@ -30,6 +34,7 @@ class SlotToyService : GlyphMatrixService("GlyphSlot") {
     private lateinit var table: Table
     private val slotRenderer = MatrixRenderer()
     private val rouletteRenderer = RouletteRenderer()
+    private val blackjackRenderer = BlackjackRenderer()
     private val frameHandler = Handler(Looper.getMainLooper())
     private var running = false
     private var shaker: Shaker? = null
@@ -99,6 +104,12 @@ class SlotToyService : GlyphMatrixService("GlyphSlot") {
                 table.roulette.drainEvents().forEach { handleRoulette(it) }
                 rouletteRenderer.render(view)
             }
+
+            Game.BLACKJACK -> {
+                val view = table.blackjack.update(now)
+                table.blackjack.drainEvents().forEach { handleBlackjack(it) }
+                blackjackRenderer.render(view)
+            }
         }
         push(frame)
     }
@@ -137,6 +148,38 @@ class SlotToyService : GlyphMatrixService("GlyphSlot") {
 
             is RouletteEngine.Event.Landed ->
                 vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))
+        }
+    }
+
+    /**
+     * Le téléphone est retourné : la vibration dit ce que l'œil ne suit pas —
+     * chaque carte posée, le temps de réflexion écoulé, le verdict. Les motifs
+     * de gain sont ceux de la machine à sous ; une égalité a son clic appuyé,
+     * une main perdue rien, comme un tirage perdant.
+     */
+    private fun handleBlackjack(event: BlackjackEngine.Event) {
+        when (event) {
+            is BlackjackEngine.Event.Dealt, is BlackjackEngine.Event.Revealed ->
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+
+            // le joueur reste sans rien faire : qu'il sente que c'est acté
+            BlackjackEngine.Event.Stood ->
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+
+            is BlackjackEngine.Event.Finished -> when (event.verdict.outcome) {
+                Blackjack.Outcome.BLACKJACK -> vibrator.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0, 90, 60, 90, 60, 220), -1)
+                )
+
+                Blackjack.Outcome.WIN -> vibrator.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0, 60, 50, 120), -1)
+                )
+
+                Blackjack.Outcome.PUSH ->
+                    vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))
+
+                Blackjack.Outcome.LOSE -> Unit
+            }
         }
     }
 

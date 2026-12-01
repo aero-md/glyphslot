@@ -32,12 +32,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.aero.glyphslot.engine.Blackjack
+import dev.aero.glyphslot.engine.BlackjackEngine
 import dev.aero.glyphslot.engine.Game
 import dev.aero.glyphslot.engine.Reels
 import dev.aero.glyphslot.engine.Roulette
 import dev.aero.glyphslot.engine.RouletteEngine
 import dev.aero.glyphslot.engine.SlotEngine
 import dev.aero.glyphslot.engine.Table
+import dev.aero.glyphslot.render.BlackjackRenderer
 import dev.aero.glyphslot.render.MatrixRenderer
 import dev.aero.glyphslot.render.RouletteRenderer
 import dev.aero.glyphslot.toy.Shaker
@@ -71,15 +74,42 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val STATUS_IDLE = "Secouer le téléphone pour lancer"
+private const val STATUS_DEAL = "Secouer le téléphone pour distribuer"
+
+private fun gameName(g: Game) = when (g) {
+    Game.SLOT -> "Machine à sous"
+    Game.ROULETTE -> "Roulette"
+    Game.BLACKJACK -> "Blackjack"
+}
+
+/** Un total « 7/17 » quand il est souple. */
+private fun handText(t: Blackjack.Total) = if (t.soft) "${t.value - 10}/${t.value}" else "${t.value}"
+
+private fun verdictText(v: Blackjack.Verdict): String = when (v.reason) {
+    Blackjack.Reason.NATURAL -> "Blackjack !"
+    Blackjack.Reason.BOTH_NATURAL -> "Blackjack des deux côtés : égalité"
+    Blackjack.Reason.DEALER_NATURAL -> "Blackjack du croupier : perdu"
+    Blackjack.Reason.BUST -> "${v.player} : sauté, perdu"
+    Blackjack.Reason.DEALER_BUST -> "Le croupier saute à ${v.dealer} : gagné"
+    Blackjack.Reason.HIGHER -> "${v.player} contre ${v.dealer} : gagné"
+    Blackjack.Reason.LOWER -> "${v.player} contre ${v.dealer} : perdu"
+    Blackjack.Reason.EQUAL -> "${v.player} partout : égalité"
+}
 
 @Composable
 private fun PreviewScreen(activity: MainActivity) {
     val table = remember { Table() }
     val slotRenderer = remember { MatrixRenderer() }
     val rouletteRenderer = remember { RouletteRenderer() }
+    val blackjackRenderer = remember { BlackjackRenderer() }
     var frame by remember { mutableStateOf(IntArray(Reels.SIZE * Reels.SIZE)) }
     var status by remember { mutableStateOf(STATUS_IDLE) }
-    var busy by remember { mutableStateOf(false) }
+    // La secousse et le changement de jeu ne sont pas pris aux mêmes moments :
+    // au blackjack, pendant le tour du joueur, on tire mais on ne quitte pas.
+    var canLaunch by remember { mutableStateOf(true) }
+    var canSwitch by remember { mutableStateOf(true) }
+    var bjPhase by remember { mutableStateOf(BlackjackEngine.Phase.IDLE) }
+    var bjVerdict by remember { mutableStateOf<Blackjack.Verdict?>(null) }
     var game by remember { mutableStateOf(table.game) }
 
     fun now() = System.nanoTime() / 1e9
@@ -128,8 +158,31 @@ private fun PreviewScreen(activity: MainActivity) {
                     }
                     rouletteRenderer.render(view).copyOf()
                 }
+
+                Game.BLACKJACK -> {
+                    val bj = table.blackjack
+                    val view = bj.update(now)
+                    bj.drainEvents().forEach { event ->
+                        if (event is BlackjackEngine.Event.Finished) bjVerdict = event.verdict
+                    }
+                    bjPhase = bj.phase(now)
+                    val r = bj.current
+                    status = when (bjPhase) {
+                        BlackjackEngine.Phase.IDLE -> STATUS_DEAL
+                        BlackjackEngine.Phase.DEAL -> "Distribution…"
+                        BlackjackEngine.Phase.PLAYER -> {
+                            val shown = r!!.player.filter { it.at <= now }.map { it.rank }
+                            "${handText(Blackjack.total(shown))} — secouer pour tirer, attendre pour rester"
+                        }
+
+                        BlackjackEngine.Phase.DEALER -> "Le croupier joue…"
+                        BlackjackEngine.Phase.RESULT -> bjVerdict?.let { verdictText(it) } ?: STATUS_DEAL
+                    }
+                    blackjackRenderer.render(view).copyOf()
+                }
             }
-            busy = !table.ready(now)
+            canLaunch = table.canLaunch(now)
+            canSwitch = table.canSwitch(now)
             delay(33)
         }
     }
@@ -146,10 +199,19 @@ private fun PreviewScreen(activity: MainActivity) {
         if (table.roulette.launch(now(), force)) status = "Lancement…"
     }
 
+    /** Une donne forcée : un blackjack du joueur, ou du croupier. */
+    fun forceBlackjack(player: Boolean) {
+        val ten = 10 + kotlin.random.Random.nextInt(4)
+        val low = { 2 + kotlin.random.Random.nextInt(8) }
+        // une carte basse en face : l'autre côté ne peut pas avoir de blackjack
+        val rig = if (player) intArrayOf(1, low(), ten, low()) else intArrayOf(low(), 1, low(), ten)
+        if (table.canSwitch(now())) table.blackjack.shake(now(), rig)
+    }
+
     fun switchGame() {
         if (table.switch(now())) {
             game = table.game
-            status = STATUS_IDLE
+            status = if (game == Game.BLACKJACK) STATUS_DEAL else STATUS_IDLE
         }
     }
 
@@ -164,7 +226,11 @@ private fun PreviewScreen(activity: MainActivity) {
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = if (game == Game.SLOT) "GLYPH SLOT" else "GLYPH SLOT · ROULETTE",
+            text = when (game) {
+                Game.SLOT -> "GLYPH SLOT"
+                Game.ROULETTE -> "GLYPH SLOT · ROULETTE"
+                Game.BLACKJACK -> "GLYPH SLOT · BLACKJACK"
+            },
             color = Color(0xFFE8E8E4),
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -178,28 +244,43 @@ private fun PreviewScreen(activity: MainActivity) {
         Spacer(Modifier.height(20.dp))
         Text(
             text = status,
-            color = if ("JACKPOT" in status) Color(0xFFD71921) else Color(0xFFB8B8BE),
+            color = if ("JACKPOT" in status || status.startsWith("Blackjack !")) {
+                Color(0xFFD71921)
+            } else {
+                Color(0xFFB8B8BE)
+            },
             fontSize = 12.sp,
             fontFamily = FontFamily.Monospace,
         )
         Spacer(Modifier.height(20.dp))
 
+        val turn = game == Game.BLACKJACK && bjPhase == BlackjackEngine.Phase.PLAYER
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DemoButton("Secouer", enabled = !busy) { launch() }
-            // l'appui long du toy : changer de jeu
-            DemoButton(if (game == Game.SLOT) "Roulette" else "Machine à sous", enabled = !busy) {
-                switchGame()
-            }
+            // pendant le tour du joueur, la secousse tire une carte : le bouton le dit
+            DemoButton(if (turn) "Tirer" else "Secouer", enabled = canLaunch) { launch() }
+            // l'appui long du toy : jeu suivant
+            val next = Game.entries[(game.ordinal + 1) % Game.entries.size]
+            DemoButton(gameName(next), enabled = canSwitch) { switchGame() }
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (game == Game.SLOT) {
-                DemoButton("Forcer ×3", enabled = !busy) { forceSlot(SlotEngine.ResultType.WIN) }
-                DemoButton("Forcer 777", enabled = !busy) { forceSlot(SlotEngine.ResultType.JACKPOT) }
-            } else {
-                DemoButton("Rouge", enabled = !busy) { forceRoulette(Roulette.Color.RED) }
-                DemoButton("Noir", enabled = !busy) { forceRoulette(Roulette.Color.BLACK) }
-                DemoButton("Zéro", enabled = !busy) { forceRoulette(Roulette.Color.ZERO) }
+            when (game) {
+                Game.SLOT -> {
+                    DemoButton("Forcer ×3", enabled = canSwitch) { forceSlot(SlotEngine.ResultType.WIN) }
+                    DemoButton("Forcer 777", enabled = canSwitch) { forceSlot(SlotEngine.ResultType.JACKPOT) }
+                }
+
+                Game.ROULETTE -> {
+                    DemoButton("Rouge", enabled = canSwitch) { forceRoulette(Roulette.Color.RED) }
+                    DemoButton("Noir", enabled = canSwitch) { forceRoulette(Roulette.Color.BLACK) }
+                    DemoButton("Zéro", enabled = canSwitch) { forceRoulette(Roulette.Color.ZERO) }
+                }
+
+                // une donne forcée n'a de sens que table libre
+                Game.BLACKJACK -> {
+                    DemoButton("Blackjack", enabled = canSwitch) { forceBlackjack(player = true) }
+                    DemoButton("BJ croupier", enabled = canSwitch) { forceBlackjack(player = false) }
+                }
             }
         }
     }

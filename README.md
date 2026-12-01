@@ -5,15 +5,19 @@
 # GlyphSlot
 
 Glyph Toy « machine à sous » pour la Glyph Matrix du Nothing Phone (3), avec
-une roulette en mode alternatif.
+une roulette et un blackjack en modes alternatifs.
 
 - **Secouer le téléphone** → spin de 5 s avec effet ressort, arrêts en cascade
   et effets de victoire (pulse ×3, chorégraphie jackpot 777). On relance dès
   que le dernier rouleau est arrêté.
-- **Appui long sur le Glyph Button** → la roulette : une roulette européenne
-  vue du dessus, lancée elle aussi d'une secousse. La bille rebondit une à cinq
-  fois, puis le numéro s'affiche avec sa couleur en dessous — barre pleine pour
-  le rouge, en contour pour le noir.
+- **Appui long sur le Glyph Button** → jeu suivant. D'abord la roulette : une
+  roulette européenne vue du dessus, lancée elle aussi d'une secousse. La bille
+  rebondit une à cinq fois, puis le numéro s'affiche avec sa couleur en
+  dessous — barre pleine pour le rouge, en contour pour le noir.
+- **Encore un appui long** → le blackjack, joué à la seule secousse : elle
+  distribue, puis tire une carte ; **4 s sans secousse, on reste** — une barre
+  sur l'équateur du disque se vide pour le montrer. Le croupier en haut, le
+  joueur en bas ; BLACKJACK défile, BUST s'allume du côté où ça arrive.
 
 **[▶ Préview interactive](https://glyph.suns.red/glyphslot/)** — le toy jouable
 dans le navigateur : mêmes constantes, même cinématique, rendu à l'échelle
@@ -57,7 +61,8 @@ préview : [SPECS-PREVIEW.md](SPECS-PREVIEW.md) · plan : [PLAN.md](PLAN.md).
    `adb logcat -b crash -d` pour la stack trace.
 4. Pour itérer sans retourner le téléphone : la préview Compose 25×25 utilise
    exactement les mêmes moteurs et les mêmes renderers que le toy (secousse ou
-   bouton Secouer, changement de jeu, forçage ×3 / 777 ou rouge / noir / zéro).
+   bouton Secouer, changement de jeu, forçage ×3 / 777, rouge / noir / zéro, ou
+   blackjack du joueur / du croupier).
    L'icône launcher n'existe qu'en **debug** ; en
    release l'app n'a pas de raccourci (le toy vit dans Glyph Interface).
    Lancement direct si besoin :
@@ -68,25 +73,29 @@ préview : [SPECS-PREVIEW.md](SPECS-PREVIEW.md) · plan : [PLAN.md](PLAN.md).
 ```
 engine/   SlotEngine.kt, Reels.kt,
           Roulette.kt, RouletteEngine.kt,
+          Blackjack.kt, BlackjackEngine.kt,
           Table.kt                       logique pure, testable JUnit, sans SDK
 render/   MatrixRenderer.kt, Sprites.kt,
-          Effects.kt, RouletteRenderer.kt IntArray(625) par frame, sans SDK
+          Effects.kt, RouletteRenderer.kt,
+          BlackjackRenderer.kt           IntArray(625) par frame, sans SDK
 toy/      SlotToyService.kt, Shaker.kt,
           GlyphMatrixService.kt          seul module dépendant du GlyphMatrixSDK
 MainActivity.kt                          préview Compose 25×25
 ```
 
-Le temps est injecté dans `SlotEngine` et `RouletteEngine` (secondes
-monotones) : les machines à états, la cinématique des rouleaux et celle de la
-bille se testent en JVM pure (`./gradlew test`).
+Le temps est injecté dans `SlotEngine`, `RouletteEngine` et `BlackjackEngine`
+(secondes monotones) : les machines à états, la cinématique des rouleaux, celle
+de la bille et la chronologie d'une main se testent en JVM pure
+(`./gradlew test`).
 
 ## Interaction
 
 | Event | Action |
 |-------|--------|
-| Secousse | Lancer le jeu affiché (ignorée tant qu'un rouleau tourne ou que la bille roule) |
+| Secousse | Lancer le jeu affiché (ignorée tant qu'un rouleau tourne ou que la bille roule) ; au blackjack, distribuer, puis tirer une carte pendant son tour |
+| Pas de secousse 4 s | Blackjack : rester |
 | Appui court | Système : cycle entre les toys |
-| Appui long (« change ») | Machine à sous ⇄ roulette (refusé pendant un tirage) |
+| Appui long (« change ») | Jeu suivant : machine à sous → roulette → blackjack → … (refusé pendant un tirage ou une main) |
 | `onUnbind` | Stop boucle + capteur + extinction matrice |
 
 ## Release

@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Glyph Slot</string>
     <string name="toy_name">Glyph Slot</string>
-    <string name="toy_summary">Machine à sous et roulette sur la Glyph Matrix. Secouer pour lancer, appui long pour changer de jeu</string>
+    <string name="toy_summary">Machine à sous, roulette et blackjack sur la Glyph Matrix. Secouer pour lancer ou tirer, appui long pour changer de jeu</string>
 </resources>
